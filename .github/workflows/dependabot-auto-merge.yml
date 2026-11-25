@@ -1,0 +1,30 @@
+# Turns on auto-merge for Dependabot pull requests that update rust-toolchain.
+# GitHub merges them once the required checks of the main ruleset pass.
+#
+# Only rust-toolchain is a plain updater here (see .github/dependabot.yml).
+# The bundler and cargo pull requests are tripwires:
+# each one starts a follow-up task that updates the other pins before merging,
+# so they must never be merged as they are.
+# GitHub Actions updates also stay for a human to merge.
+
+name: dependabot-auto-merge
+
+on:
+  pull_request:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - id: metadata
+        uses: dependabot/fetch-metadata@v3.1.0
+      - if: steps.metadata.outputs.package-ecosystem == 'rust_toolchain'
+        run: gh pr merge --auto --merge "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ github.token }}
