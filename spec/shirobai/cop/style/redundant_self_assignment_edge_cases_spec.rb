@@ -26,8 +26,10 @@ require "spec_helper"
 #   receiver are both `(self)` and the pattern matches.
 # - **Receiver chain depth >1 works**: `obj.a.foo = obj.a.foo.concat(ary)` is
 #   flagged. The pattern compares the full chain `(call %1 …)` against the rhs
-#   inner receiver, so the comparison is structural (source-byte equality is a
-#   faithful proxy for the contexts we see here).
+#   inner receiver, so the comparison is structural: parser `==` ignores
+#   spacing and quoting (`foo( 1 )` equals `foo(1)`, `'a'` equals `"a"`) but
+#   sees heredoc bodies (two `<<~A` openers with different bodies differ).
+#   Source bytes cannot tell this, so the wrapper checks it on the parser AST.
 # - **Receiver chain mismatch at the bottom**: `x.a.foo = y.a.foo.concat(ary)`
 #   is NOT flagged — chain receivers differ at the bottom (`x` vs `y`), so the
 #   pattern's `%1` binding fails.
@@ -42,9 +44,9 @@ require "spec_helper"
 # - **No-receiver rhs is rejected**: `foo = concat(ary)` — `rhs.receiver` is nil,
 #   so the variable-assignment arm bails.
 # - **Setter exempts the "1-argument" requirement**: `obj.foo, obj.bar = …`
-#   isn't a setter call at all (it's a `masgn`), and `obj.[]=(k, v)` lives in
-#   a separate `[]=` branch that the cop never enters (only `assignment_method?`
-#   names ending in `=` other than `[]=` reach the matcher).
+#   isn't a setter call at all (it's a `masgn`). `obj[k] = v` has two
+#   arguments. `a.[]=(a.[].clear)` matches but crashes stock (no
+#   `loc.operator`), so shirobai reports nothing there.
 RSpec.describe Shirobai::Cop::Style::RedundantSelfAssignment do
   include EdgeCaseParity
 
@@ -159,6 +161,78 @@ RSpec.describe Shirobai::Cop::Style::RedundantSelfAssignment do
 
     it "rewrites `self.foo = self.foo.concat(ary)` by dropping the setter prefix" do
       expect_autocorrect_parity(*klasses, "self.foo = self.foo.concat(ary)\n", config)
+    end
+  end
+
+  # 1.93 (rubocop#16502): both arms remove the prefix from the node start to
+  # the rhs start (one edit), and skip the correction when that prefix holds
+  # a heredoc opener, a string end, or a comment. A single-line prefix with
+  # no `<<` is always safe, so a single-line `%w[...]` before is fine.
+  describe "prefix removal (1.93)" do
+    source = <<~RUBY
+      emit(<<~TEXT, @items =
+        hello
+      TEXT
+        @items.clear)
+      @items =
+        @items.clear
+      other.items = # keep
+        other.items.clear
+      foo("a",
+        "b").x = foo("a",
+        "b").x.clear
+      a = # c
+        a.concat(b)
+      a = `x`; b =
+        b.concat(<<~X)
+        y
+      X
+      c = %w[a
+        b]; d =
+        d.clear
+      @a = <<~E.size; @b = @b.concat(1)
+      E
+      cached = cached.delete_if do |path|
+        path
+      end
+    RUBY
+
+    it "reports and corrects like stock" do
+      expect_lint_parity(*klasses, source, config)
+      expect_correction_edits_parity(*klasses, source, config)
+      expect_autocorrect_parity(*klasses, source, config)
+    end
+
+    it "builds the same edits as stock after a non-ASCII line and with CRLF" do
+      crlf = "x = \"ほげ\"\r\na = a.concat(b)\r\n@x =\r\n  @x.clear\r\nother.y = # ふが\r\n  other.y.clear\r\n"
+      expect_lint_parity(*klasses, crlf, config)
+      expect_correction_edits_parity(*klasses, crlf, config)
+      expect_autocorrect_parity(*klasses, crlf, config)
+    end
+  end
+
+  describe "setter receivers compared as parser ASTs" do
+    it "flags receivers that differ only in spacing or quoting" do
+      src = "foo( 1 ).x = foo(1).x.clear\nfoo('a').x = foo(\"a\").x.clear\n"
+      expect_lint_parity(*klasses, src, config)
+      expect_correction_edits_parity(*klasses, src, config)
+      expect_autocorrect_parity(*klasses, src, config)
+    end
+
+    it "flags heredoc receivers with equal bodies, without a correction" do
+      src = "box(<<~A).items = box(<<~B).items.clear\n  key\nA\n  key\nB\n"
+      expect_lint_parity(*klasses, src, config)
+      expect_autocorrect_parity(*klasses, src, config)
+    end
+
+    it "does not flag heredoc receivers with the same opener but different bodies" do
+      src = "box(<<~A).items = box(<<~A).items.clear\n  key\nA\n  other\nA\n"
+      expect_lint_parity(*klasses, src, config, expect_offenses: false)
+    end
+
+    it "does not flag a `&.` receiver against a `.` receiver" do
+      src = "a.b.x = a&.b.x.clear\n"
+      expect_lint_parity(*klasses, src, config, expect_offenses: false)
     end
   end
 end

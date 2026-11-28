@@ -7,15 +7,14 @@
 //!
 //! * **variable assignment** (`lvasgn` / `ivasgn` / `cvasgn` / `gvasgn`):
 //!   `var = var.<METHOD!>(...)` where `<METHOD!>` ∈ `METHODS_RETURNING_SELF` and
-//!   the rhs receiver re-reads the same variable. Autocorrect replaces the
-//!   whole node with the rhs source (i.e. drops `var = `).
+//!   the rhs receiver re-reads the same variable. Autocorrect removes the
+//!   `var = ` prefix (`[node_start, rhs_start)`; 1.93 dropped the old
+//!   `replace(node, rhs.source)`).
 //! * **setter assignment** (`obj.foo=` / `obj&.foo=`): pattern
-//!   `(call obj :foo= (call (call obj :foo) <METHOD!> ...))`. Stock's matcher
-//!   also matches a bare `(self).foo =` setter receiver, but stock's
-//!   `on_send` returns early when `node.receiver` is `self`-typed, so the only
-//!   live receiver shape is "non-`self` send/csend with same source as the rhs
-//!   inner receiver". Autocorrect removes `[node_start, first_arg_start)` (the
-//!   `obj.foo = ` prefix), leaving the rhs in place.
+//!   `(call obj :foo= (call (call obj :foo) <METHOD!> ...))`. The two `obj`
+//!   receivers must be equal parser ASTs (`self` included); Rust reports a
+//!   candidate and the wrapper checks that equality. Autocorrect removes
+//!   `[node_start, first_arg_start)` (the `obj.foo = ` prefix), leaving the rhs in place.
 //!
 //! The set of "destructive" methods is a closed list copied verbatim from
 //! stock; the Ruby wrapper carries the offense end position and a method-name
@@ -34,10 +33,12 @@ use ruby_prism::{
 /// inside the source (e.g. `concat`), used by the Ruby wrapper to format the
 /// `MSG` string without copying.
 ///
-/// `kind` is `0` for variable-assignment-style autocorrect (replace the entire
-/// `range_start..range_end` with `rhs_start..rhs_end` source bytes) and `1`
-/// for setter-style autocorrect (delete `range_start..range_end` outright;
-/// `rhs_*` fields are unused / zero for this kind).
+/// `kind` is `0` for variable-assignment-style autocorrect (the wrapper removes
+/// `range_start..rhs_start`, the `var = ` prefix) and `1`
+/// for setter-style autocorrect (the wrapper removes `range_start..range_end`).
+/// A setter offense is only a candidate: `rhs_start..rhs_end` is then the
+/// whole setter node, and the wrapper keeps the offense only when the two
+/// `%1` receivers are equal parser ASTs.
 #[derive(Debug)]
 pub struct RedundantSelfAssignmentOffense {
     pub op_start: usize,
@@ -73,7 +74,7 @@ pub(crate) struct RedundantSelfAssignmentVisitor<'s> {
 
 impl<'s> RedundantSelfAssignmentVisitor<'s> {
     /// `var = var.<METHOD!>(...)`, shared across the four variable-write
-    /// flavors (the same `node.loc.operator` + `corrector.replace(node, rhs.source)`
+    /// flavors (the same `node.loc.operator` offense and prefix removal
     /// shape stock uses for `on_lvasgn`). Takes one argument per slot stock's
     /// node accessors expose (location bounds + lhs/rhs names + the rhs node);
     /// regrouping them into a struct would shave one `clippy::too_many_arguments`
@@ -244,12 +245,9 @@ impl<'s> RedundantSelfAssignmentVisitor<'s> {
         // Outer receiver: skip if absent (no `obj.foo=` shape without a
         // receiver in source — prism shouldn't synthesize one here, but bail
         // defensively).
-        let Some(outer_recv) = call.receiver() else { return };
-        // Stock's pattern uses `%1` to bind the outer receiver, then matches
-        // it again against the inner receiver's receiver. `self`-typed outer
-        // receivers (`self.foo = …`) round-trip as a `SelfNode`, never as a
-        // `CallNode`, so they can't structurally equal the rhs inner receiver
-        // shape we need (a `CallNode`). We don't have to special-case `self`.
+        if call.receiver().is_none() {
+            return;
+        }
         let Some(inner) = rhs.as_call_node() else { return };
         let inner_method = inner.name();
         if !methods_returning_self(inner_method.as_slice()) {
@@ -276,10 +274,12 @@ impl<'s> RedundantSelfAssignmentVisitor<'s> {
         if middle.name().as_slice() != setter_stripped {
             return;
         }
-        // `%1` bound twice → outer receiver and middle's receiver must be
-        // structurally equal.
-        let Some(middle_recv) = middle.receiver() else { return };
-        if !calls_equal_for_pattern(&outer_recv, middle_recv, self.source) {
+        // `%1` bound twice: the outer receiver and the middle receiver must
+        // be equal as parser ASTs (`==` ignores locations, so `foo( 1 )`
+        // equals `foo(1)`, `'a'` equals `"a"`, and two `<<~A` openers with
+        // different bodies differ). Source bytes cannot tell that, so the
+        // wrapper checks it on the parser AST; here we only need a receiver.
+        if middle.receiver().is_none() {
             return;
         }
 
@@ -318,8 +318,9 @@ impl<'s> RedundantSelfAssignmentVisitor<'s> {
             kind: 1,
             range_start: node_loc.start_offset(),
             range_end: first_arg_loc.start_offset(),
-            rhs_start: 0,
-            rhs_end: 0,
+            // The whole setter node, for the wrapper to locate it.
+            rhs_start: first_arg_loc.start_offset(),
+            rhs_end: node_loc.end_offset(),
         });
     }
 }
@@ -362,22 +363,6 @@ fn is_assignment_method(name: &[u8]) -> bool {
         return false;
     }
     !matches!(name, b"==" | b"===" | b"!=" | b"<=" | b">=" | b"[]=")
-}
-
-/// Compare two optional nodes for the purposes of the setter-pattern `%1`
-/// binding. Stock matches with parser-gem deep `==`; for receivers that appear
-/// here (`send`/`csend`/`const`/`lvar`/...) source-byte equality + same
-/// discriminant is a faithful proxy (two identical-looking expressions render
-/// to the same bytes and parse to the same prism node shape).
-fn calls_equal_for_pattern(a: &Node<'_>, b: Node<'_>, source: &[u8]) -> bool {
-    if std::mem::discriminant(a) != std::mem::discriminant(&b) {
-        return false;
-    }
-    let la = a.location();
-    let lb = b.location();
-    let sa = &source[la.start_offset()..la.end_offset()];
-    let sb = &source[lb.start_offset()..lb.end_offset()];
-    sa == sb
 }
 
 impl<'pr, 's> Visit<'pr> for RedundantSelfAssignmentVisitor<'s> {
@@ -527,5 +512,14 @@ mod tests {
     fn ignores_casgn() {
         // CASGN isn't in stock's `on_*` aliases — no offense expected.
         assert!(detect("FOO = FOO.concat(ary)\n").is_empty());
+    }
+
+    // The setter receivers are compared on the parser AST by the wrapper, so
+    // Rust reports a candidate even when their source differs.
+    #[test]
+    fn setter_candidate_with_different_receiver_source() {
+        assert_eq!(detect("foo( 1 ).x = foo(1).x.clear\n"), vec![(11, 12, 1)]);
+        assert_eq!(detect("a.x = b.x.clear\n"), vec![(4, 5, 1)]);
+        assert!(detect("a.x = x.clear\n").is_empty());
     }
 }

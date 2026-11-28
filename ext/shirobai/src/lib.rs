@@ -1203,11 +1203,12 @@ fn map_assignment_indentation(
 /// `Style/RedundantSelfAssignment`: `[[op_start, op_end, method_name,
 /// kind, range_start, range_end, rhs_start, rhs_end], ...]`.
 ///
-/// `kind` is `0` for variable-assignment style (the wrapper replaces
-/// `[range_start, range_end)` with `source[rhs_start..rhs_end]`) and `1`
-/// for setter style (the wrapper removes `[range_start, range_end)`; the
-/// `rhs_*` fields are unused / zero). `method_name` is the destructive
-/// method (`concat`, `delete_if`, ...) the offense message reports.
+/// `kind` is `0` for variable-assignment style (the wrapper removes
+/// `[range_start, rhs_start)`) and `1` for setter style (the wrapper removes
+/// `[range_start, range_end)`; `[range_start, rhs_end)` is the setter node,
+/// which the wrapper locates to check the receivers on the parser AST).
+/// `method_name` is the destructive method (`concat`, `delete_if`, ...)
+/// the offense message reports.
 fn map_redundant_self_assignment(
     v: Vec<shirobai_core::rules::redundant_self_assignment::RedundantSelfAssignmentOffense>,
     source: &[u8],
