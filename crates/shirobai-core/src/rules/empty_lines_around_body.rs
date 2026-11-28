@@ -515,7 +515,10 @@ impl<'a> Visitor<'a> {
                     if body.children.first().is_some_and(|c| c.required) {
                         self.check_beginning(kind, EMPTY_LINES, lines, first);
                     } else {
-                        self.check_beginning(kind, NO_EMPTY_LINES, lines, first);
+                        // 1.93 (rubocop#16436): `check_no_empty_line_at_beginning`.
+                        if !self.deferred_empty_line_at_beginning(body, first) {
+                            self.check_beginning(kind, NO_EMPTY_LINES, lines, first);
+                        }
                         self.check_deferred(kind, body);
                     }
                     self.check_ending(kind, EMPTY_LINES, lines, last);
@@ -554,7 +557,14 @@ impl<'a> Visitor<'a> {
 
     /// 1.92.3 (rubocop#16305): no blank line is required at the beginning
     /// when the body starts on the (adjusted) first line.
+    ///
+    /// 1.93 (rubocop#16436): no blank line is flagged at the beginning under
+    /// `no_empty_lines` when the whole body ends on the (adjusted) first
+    /// line. This applies to every cop of the family.
     fn check_beginning(&mut self, kind: Kind, style: u8, body: Option<(usize, usize)>, first: usize) {
+        if style == NO_EMPTY_LINES && body.is_some_and(|(_, l)| l <= first) {
+            return;
+        }
         if style == EMPTY_LINES && body.is_some_and(|(f, _)| f == first) {
             return;
         }
@@ -594,6 +604,31 @@ impl<'a> Visitor<'a> {
         self.push(kind, line_idx0 + offset, style == EMPTY_LINES, msg);
     }
 
+    /// `deferred_empty_line_at_beginning?` (1.93, rubocop#16436): the first
+    /// required child starts below the first line, and the line above it
+    /// (skipping comments) is the first line or the line right after it.
+    /// The blank line there is then the one the deferred check asks for.
+    fn deferred_empty_line_at_beginning(&self, body: &BodyInfo, first: usize) -> bool {
+        let Some(child) = body.children.iter().find(|c| c.required) else {
+            return false;
+        };
+        if child.first_line <= first {
+            return false;
+        }
+        // A 0-based index compared with the 1-based first line, as stock does.
+        self.previous_line_ignoring_comments(child.first_line) <= first
+    }
+
+    /// `previous_line_ignoring_comments(line)`: decrement-then-read,
+    /// skipping comment lines, clamped at 0. Returns a 0-based index.
+    fn previous_line_ignoring_comments(&self, line1: usize) -> usize {
+        let mut line0 = line1.saturating_sub(2);
+        while line0 > 0 && self.line_comment0(line0) {
+            line0 -= 1;
+        }
+        line0
+    }
+
     /// `check_deferred_empty_line(body)`.
     fn check_deferred(&mut self, kind: Kind, body: &BodyInfo) {
         let Some(idx) = body.children.iter().position(|c| c.required) else {
@@ -606,15 +641,7 @@ impl<'a> Visitor<'a> {
         if idx > 0 && body.children[idx - 1].last_line == child.first_line {
             return;
         }
-        // `previous_line_ignoring_comments(node.first_line)`:
-        // decrement-then-read, skipping comment lines, clamped at 0.
-        let mut line0 = child.first_line.saturating_sub(2);
-        loop {
-            if !self.line_comment0(line0) || line0 == 0 {
-                break;
-            }
-            line0 -= 1;
-        }
+        let line0 = self.previous_line_ignoring_comments(child.first_line);
         if self.line_empty0(line0) {
             return;
         }
@@ -1295,6 +1322,27 @@ mod tests {
         // stays attached to the def.
         assert_eq!(got.class_body[0].start_offset, 20);
         assert!(got.class_body[0].insert);
+    }
+
+    // 1.93 (rubocop#16436): a statement on the class line. The blank line
+    // after it is the one the deferred check wants before the first def, so
+    // the beginning check is skipped; a body that ends on the class line
+    // skips the `no_empty_lines` beginning check in every cop.
+    #[test]
+    fn class_line_statement() {
+        let src = "class C; a\n\n  # c\n  def m; end\n\nend\n";
+        assert!(run(src, cfg(EMPTY_LINES_SPECIAL, 0, 0)).class_body.is_empty());
+        let src = "class C; a\n\n  b\n\nend\n";
+        let got = run(src, cfg(EMPTY_LINES_SPECIAL, 0, 0));
+        let msgs: Vec<&str> = got.class_body.iter().map(|o| o.message.as_str()).collect();
+        assert_eq!(msgs, vec!["Extra empty line detected at class body beginning."]);
+        let src = "class C; a\n\nend\n";
+        let got = run(src, cfg(NO_EMPTY_LINES, 0, 0));
+        let msgs: Vec<&str> = got.class_body.iter().map(|o| o.message.as_str()).collect();
+        assert_eq!(msgs, vec!["Extra empty line detected at class body end."]);
+        let got = run("foo do bar\n\nend\n", default_cfg());
+        assert_eq!(got.block_body.len(), 1);
+        assert!(got.block_body[0].message.contains("block body end"));
     }
 
     // empty_lines_special: `def self.m` reports "defs", a bare access

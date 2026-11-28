@@ -126,3 +126,33 @@ RSpec.describe Shirobai::Cop::Layout::EmptyLinesAroundBlockBody, "empty_lines in
     end
   end
 end
+
+# 1.93 (rubocop#16436, shared mixin): under `no_empty_lines` a body that ends
+# on the (adjusted) first line skips the beginning check, so a single blank
+# line before the closing `}` / `end` is flagged once, as the end.
+RSpec.describe Shirobai::Cop::Layout::EmptyLinesAroundBlockBody, "body on the opening line" do
+  include EdgeCaseParity
+
+  klasses = [
+    RuboCop::Cop::Layout::EmptyLinesAroundBlockBody,
+    Shirobai::Cop::Layout::EmptyLinesAroundBlockBody
+  ]
+
+  let(:config) { RuboCop::ConfigLoader.default_configuration }
+
+  [
+    "foo do bar\n\nend\n",
+    "foo { |x| x\n\n}\n",
+    "foo(a,\n    b) { |x| x\n\n}\n",
+    "-> { a\n\n}\n",
+    "foo do bar\n  baz\n\nend\n",
+    "foo do |x,\n  y| x\n\nend\n",
+    "x = \"ほげ\"\r\nfoo do \"ふが\"\r\n\r\nend\r\n"
+  ].each do |src|
+    it "builds the same edits as stock for #{src.inspect}" do
+      expect_lint_parity(*klasses, src, config)
+      expect_correction_edits_parity(*klasses, src, config)
+      expect_autocorrect_parity(*klasses, src, config)
+    end
+  end
+end

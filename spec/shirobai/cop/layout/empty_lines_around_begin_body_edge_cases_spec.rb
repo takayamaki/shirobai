@@ -28,4 +28,14 @@ RSpec.describe Shirobai::Cop::Layout::EmptyLinesAroundBeginBody do
     expect_correction_edits_parity(*klasses, source, config)
     expect_autocorrect_parity(*klasses, source, config)
   end
+
+  # 1.93 (rubocop#16436) skips the beginning check when the body ends on
+  # the first line, but `on_kwbegin` passes a nil body, so the begin cop
+  # still flags the blank line at the beginning.
+  it "still flags the beginning blank when the body is on the begin line" do
+    source = "begin a\n\nend\nbegin \"ほげ\"\r\n\r\nend\r\n"
+    expect_lint_parity(*klasses, source, config)
+    expect_correction_edits_parity(*klasses, source, config)
+    expect_autocorrect_parity(*klasses, source, config)
+  end
 end
