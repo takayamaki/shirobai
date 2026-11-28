@@ -132,7 +132,8 @@ With an older target, these five cops can differ from stock:
   `expr in pat` one-line pattern match.
 - **Lint/DuplicateMagicComment** when a file has an INDENTED `__END__`
   line (parsers before 3.4 stop reading there; prism reads on).
-- **Lint/DuplicateMethods** when a method is defined inside a block
+- **Lint/DuplicateMethods** when a method is defined or removed
+  (`undef` / `undef_method` / `remove_method`) inside a block
   that uses the bare `it` parameter (an `it` block only exists in 3.4+).
 - **Naming/AsciiIdentifiers** for a non-ASCII method NAME ending in `!` or
   `?` in a `def self.foo!` / `undef foo!` / `alias foo!` position (parser-gem

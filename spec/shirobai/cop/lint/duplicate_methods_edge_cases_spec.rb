@@ -319,4 +319,196 @@ RSpec.describe Shirobai::Cop::Lint::DuplicateMethods do
       expect(lint_offenses(klasses.first, source, config)).to be_empty
     end
   end
+
+  # 1.93 `undef` / `undef_method` / `remove_method` (rubocop#16503) drop the
+  # earlier definition. Shapes the vendor spec does not pin:
+  #
+  # - `undef` skips `dsym` names but still removes its plain names;
+  #   `remove_method` needs EVERY argument to be a plain sym/str (a splat,
+  #   a block pass or a dstr makes the whole call a no-op).
+  # - the removal is not gated on `inside_condition?`, but the key still
+  #   carries the enclosing def name (`method_key`), so an `undef` in a
+  #   method body removes nothing at class level.
+  # - an explicit or safe-navigation receiver is never a removal.
+  # - parser hangs `(block (send ...))` above the send, so a call with its
+  #   own plain literal block resolves its scope from inside that block:
+  #   `parent_module_name` aborts and only `class << foo` still keys. The
+  #   same holds for `attr_reader(:a) { }` / `alias_method(:a, :b) { }`.
+  # - the deletion hits the cross-file registry: an `undef` in one file
+  #   forgets a definition from an earlier file of the same run.
+  describe "removal by undef / undef_method / remove_method" do
+    def expect_no_lint_offenses(klasses, source, config)
+      expect_lint_parity(*klasses, source, config, expect_offenses: false)
+      expect(lint_offenses(klasses.first, source, config)).to be_empty
+    end
+
+    it "removes every name of a multi-name undef" do
+      expect_no_lint_offenses(klasses,
+                              "class A\n  def a; end\n  def b; end\n  undef a, b\n  " \
+                              "def a; end\n  def b; end\nend\n",
+                              config)
+    end
+
+    it "skips a dsym name but removes the plain ones of the same undef" do
+      expect_lint_parity(*klasses,
+                         "class A\n  def a; end\n  def b; end\n  undef :\"a\#{x}\", b\n  " \
+                         "def a; end\n  def b; end\nend\n",
+                         config)
+    end
+
+    it "removes with a quoted symbol and an escaped string" do
+      expect_no_lint_offenses(klasses,
+                              "class A\n  def a; end\n  def b; end\n  undef :\"a\"\n  " \
+                              "remove_method \"\\x62\"\n  def a; end\n  def b; end\nend\n",
+                              config)
+    end
+
+    it "removes with mixed symbol and string arguments" do
+      expect_no_lint_offenses(klasses,
+                              "class A\n  def a; end\n  def b; end\n  undef_method :a, 'b'\n  " \
+                              "def a; end\n  def b; end\nend\n",
+                              config)
+    end
+
+    [
+      ["a splat", "remove_method :a, *rest"],
+      ["a block pass", "remove_method :a, &blk"],
+      ["a dstr", "remove_method \"a\#{x}\""],
+      ["no argument", "remove_method"],
+      ["a self receiver", "self.remove_method :a"],
+      ["a safe-navigation receiver", "self&.undef_method :a"]
+    ].each do |label, call|
+      it "does not remove with #{label}" do
+        expect_lint_parity(*klasses, "class A\n  def a; end\n  #{call}\n  def a; end\nend\n", config)
+      end
+    end
+
+    it "removes inside a conditional" do
+      expect_no_lint_offenses(klasses,
+                              "class A\n  def a; end\n  def b; end\n  if c\n    remove_method :a\n  " \
+                              "end\n  c ? (undef b) : nil\n  def a; end\n  def b; end\nend\n",
+                              config)
+    end
+
+    it "does not remove from inside a method body" do
+      expect_lint_parity(*klasses,
+                         "class A\n  def a; end\n  def x\n    undef a\n  end\n  def a; end\nend\n",
+                         config)
+    end
+
+    it "removes a nested def keyed under the same enclosing def" do
+      expect_lint_parity(*klasses,
+                         "def o\n  def a; end\n  undef a\n  def a; end\n  def a; end\nend\n",
+                         config)
+    end
+
+    it "does not remove from a nested class" do
+      expect_lint_parity(*klasses,
+                         "class A\n  def a; end\n  class B\n    undef a\n  end\n  def a; end\nend\n",
+                         config)
+    end
+
+    it "removes at the top level" do
+      expect_no_lint_offenses(klasses, "def a; end\nundef a\ndef a; end\n", config)
+    end
+
+    it "removes a singleton method through class << self" do
+      expect_no_lint_offenses(klasses,
+                              "class A\n  def self.a; end\n  class << self\n    undef a\n  " \
+                              "end\n  def self.a; end\nend\n",
+                              config)
+    end
+
+    it "removes inside an anonymous class block" do
+      expect_lint_parity(*klasses,
+                         "def m\n  Class.new do\n    def a; end\n    remove_method :a\n    " \
+                         "def a; end\n    def a; end\n  end\nend\n",
+                         config)
+    end
+
+    it "removes inside a class << self of an anonymous class block" do
+      expect_lint_parity(*klasses,
+                         "Class.new do\n  class << self\n    def a; end\n    undef a\n    " \
+                         "def a; end\n    def a; end\n  end\nend\n",
+                         config)
+    end
+
+    it "does not remove from inside a plain block" do
+      expect_lint_parity(*klasses,
+                         "class A\n  def a; end\n  included do\n    undef a\n  end\n  def a; end\nend\n",
+                         config)
+    end
+
+    it "removes from inside a numbered-parameter block" do
+      expect_no_lint_offenses(klasses,
+                              "class A\n  def a; end\n  foo { _1; undef a }\n  def a; end\nend\n",
+                              config)
+    end
+
+    it "removes from a Const.class_eval block" do
+      expect_no_lint_offenses(klasses,
+                              "class A\n  def a; end\nend\nA.class_eval do\n  remove_method :a\n" \
+                              "end\nclass A\n  def a; end\nend\n",
+                              config)
+    end
+
+    it "keeps the rescue scope bookkeeping after a removal" do
+      expect_lint_parity(*klasses,
+                         "class A\n  def a; end\n  begin\n    undef a\n  rescue\n    def a; end\n" \
+                         "  end\n  def a; end\nend\n",
+                         config)
+    end
+
+    it "removes a non-ASCII name" do
+      expect_lint_parity(*klasses,
+                         "class A\n  def \u00fc; end\n  undef \u00fc\n  def \u00fc; end\n  " \
+                         "def \u00fc; end\nend\n",
+                         config)
+    end
+
+    it "removes with CRLF line endings" do
+      expect_lint_parity(*klasses,
+                         "class A\r\n  def a; end\r\n  undef a\r\n  def a; end\r\n  def a; end\r\nend\r\n",
+                         config)
+    end
+
+    it "does not remove when the call has its own literal block" do
+      expect_lint_parity(*klasses,
+                         "class A\n  def a; end\n  remove_method(:a) { }\n  def a; end\nend\n",
+                         config)
+    end
+
+    it "still removes through class << foo when the call has its own literal block" do
+      expect_no_lint_offenses(klasses,
+                              "class << foo\n  def a; end\n  remove_method(:a) { }\n  def a; end\nend\n",
+                              config)
+    end
+
+    it "does not define with attr_reader or alias_method carrying a literal block" do
+      expect_no_lint_offenses(klasses,
+                              "class A\n  def a; end\n  attr_reader(:a) { }\n  " \
+                              "alias_method(:a, :b) do end\nend\n",
+                              config)
+    end
+
+    it "forgets a definition from an earlier file of the same run" do
+      sources = ["class A\n  def a; end\nend\n",
+                 "class A\n  undef a\n  def a; end\nend\n",
+                 "class A\n  def a; end\nend\n"]
+      results = klasses.map do |klass|
+        cop = klass.new(config)
+        sources.each_with_index.flat_map do |source, i|
+          processed = RuboCop::ProcessedSource.new(source, RuboCop::TargetRuby::DEFAULT_VERSION,
+                                                   "file#{i}.rb")
+          processed.config = config
+          processed.registry = RuboCop::Cop::Registry.global
+          RuboCop::Cop::Commissioner.new([cop]).investigate(processed).offenses.map do |o|
+            [i, o.location.begin_pos, o.message]
+          end
+        end
+      end
+      expect(results.first.size).to eq(1)
+      expect(results.last).to eq(results.first)
+    end
+  end
 end

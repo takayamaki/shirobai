@@ -117,7 +117,7 @@ target version に合わせてパースできるようになるまでは、古�
 - **Layout/SpaceAroundKeyword** — Ruby 2.7 の `expr in pat`（ワンラインパターンマッチ）を検出するケース
 - **Lint/DuplicateMagicComment** — インデントされた `__END__` 行があるファイル
   （3.4 より前の parser はそこで読むのをやめるが、prism は読み進める）
-- **Lint/DuplicateMethods** — 素の `it` パラメータを使う block の内側でメソッドを定義するケース
+- **Lint/DuplicateMethods** — 素の `it` パラメータを使う block の内側でメソッドを定義・削除（`undef` / `undef_method` / `remove_method`）するケース
   （`it` block は 3.4+ にしか存在しない）
 - **Naming/AsciiIdentifiers** — `def self.foo!` / `undef foo!` / `alias foo!` の位置に
   `!` か `?` で終わる非 ASCII メソッド名があるケース（parser gem は 3.0 より前は
