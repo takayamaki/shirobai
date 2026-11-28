@@ -376,3 +376,46 @@ RSpec.describe Shirobai::Cop::Layout::LineLength do
     RuboCop::Config.new(hash, base.loaded_path)
   end
 end
+
+# 1.93 (rubocop#16322 / #16505): the endless-method correction puts the body
+# and `end` on lines of their own, so stock skips it when a heredoc opener
+# sits on the first line before the body, or on the last line before the
+# method end. Openers include `<<~`X`` (xstr) and heredocs nested in an
+# interpolation; an opener after the method end on the last line does not
+# block the correction.
+RSpec.describe Shirobai::Cop::Layout::LineLength, "endless method with a heredoc" do
+  include EdgeCaseParity
+
+  klasses = [
+    RuboCop::Cop::Layout::LineLength,
+    Shirobai::Cop::Layout::LineLength
+  ]
+
+  # Endless methods need a 3.0+ parser.
+  before { stub_const("RuboCop::TargetRuby::DEFAULT_VERSION", 3.4) }
+
+  let(:config) do
+    base = RuboCop::ConfigLoader.default_configuration
+    hash = base.to_h.dup
+    hash["Layout/LineLength"] = hash["Layout/LineLength"].merge("Max" => 80)
+    RuboCop::Config.new(hash, base.loaded_path)
+  end
+
+  [
+    "def very_long_method_name = some_long_method_name_that_exceeds_the_maximum(<<~`TEXT`)\n  text\nTEXT\n",
+    "def very_long_method_name = some_long_method_name_that_exceeds_the_maxim(\"\#{<<~TEXT}\")\n  text\nTEXT\n",
+    "def very_long_method_name = some_long_method_name_that_exceeds_the.then do |x| x end; foo(<<~C)\n  c\nC\n",
+    "def very_long_method_name = some_long_method_name_that_exceeds_the_max.then do |x|\n  x\nend; foo(<<~C)\n  c\nC\n",
+    "def very_long_method_name = some_long_method_name_that_exceeds_the_max.then do |x|\n  x\nfoo(<<~C) end\n  c\nC\n",
+    "def self.very_long_method_name(a = <<~D) = some_long_method_name_that_exceeds_the(a)\n  d\nD\n",
+    "x = \"ほげ\"\r\ndef very_long_method_name = some_long_method_name_that_exceeds_the_maximum(<<~TEXT)\r\n  text\r\nTEXT\r\n",
+    "x = \"ほげ\"\r\ndef very_long_method_name = some_long_method_name_that_exceeds_the_maximum.then do |x|\r\n  x\r\nend\r\n"
+  ].each do |src|
+    it "matches stock for #{src.inspect}" do
+      expect_lint_parity(*klasses, src, config)
+      # Some shapes have no edit at all, so compare without the non-empty guard.
+      expect(correction_edits(klasses[1], src, config)).to eq(correction_edits(klasses[0], src, config))
+      expect_autocorrect_parity(*klasses, src, config, fresh_cop_per_pass: true)
+    end
+  end
+end
