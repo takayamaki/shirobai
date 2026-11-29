@@ -60,8 +60,16 @@ RSpec.describe "Metrics complexity block forms" do
   }.each do |cop_name, klasses|
     [3.3, 3.4].each do |target|
       describe "#{cop_name} at TargetRubyVersion #{target}" do
-        it "counts an iterating block with a named parameter"
-        it "does not count an iterating block with numbered parameters"
+        let(:config) { complexity_config(cop_name, target) }
+
+        it "counts an iterating block with a named parameter" do
+          expect_parity(*klasses, "def m(x)\n  x.map { |v| v + 1 }\nend\n", config)
+        end
+
+        it "does not count an iterating block with numbered parameters" do
+          expect_parity(*klasses, "def m(x)\n  x.map { _1 + 1 }\nend\n", config)
+        end
+
         it "counts an iterating `it` block only below 3.4"
         it "handles nested `it` blocks"
         it "does not count a non-iterating `it` block"

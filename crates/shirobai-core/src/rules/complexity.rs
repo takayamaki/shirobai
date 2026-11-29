@@ -344,9 +344,21 @@ impl Scorer<'_> {
             let c = self.csend_contribution(call);
             self.add_both(c);
         }
-        if call.block().is_some() {
+        if let Some(block) = call.block()
+            && self.block_is_counted(&block)
+        {
             self.add_both(usize::from(is_iterating(call.name().as_slice())));
         }
+    }
+
+    /// Whether the parser gem gives this block a node type listed in stock's
+    /// `COUNTED_NODES` (`block` and `block_pass`, but not `numblock`).
+    fn block_is_counted(&self, block: &Node<'_>) -> bool {
+        let Some(block) = block.as_block_node() else {
+            // A block-pass (`&:sym`) is a `block_pass` node, which counts.
+            return true;
+        };
+        !matches!(block.parameters(), Some(Node::NumberedParametersNode { .. }))
     }
 
     fn score_node(&mut self, node: &Node<'_>) {
@@ -793,6 +805,8 @@ mod tests {
         assert_eq!(one("def m\n  [].map { |x| x }\nend"), (2, 2));
         assert_eq!(one("def m\n  [].map(&:to_s)\nend"), (2, 2));
         assert_eq!(one("def m\n  foo { bar }\nend"), (1, 1));
+        // `numblock` is not in stock's `COUNTED_NODES`.
+        assert_eq!(one("def m\n  [].map { _1 }\nend"), (1, 1));
     }
 
     // define_method is treated as a method definition.
