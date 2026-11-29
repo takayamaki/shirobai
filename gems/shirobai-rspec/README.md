@@ -15,7 +15,7 @@ This gem is a **pure-Ruby thin shell**: wrapper cop classes plus load-order
 glue. The Rust rules live in the shirobai core gem's native extension —
 one shared cdylib, no extra cargo build for users.
 
-- `rubocop-rspec` is pinned exactly (`= 3.10.2`), same policy as core's
+- `rubocop-rspec` is pinned exactly (`= 3.11.0`), same policy as core's
   rubocop pin: byte-level behavior copies break on minor updates.
 - `shirobai` is pinned to the exact same version as this gem: the bundle
   slot layout and the packed-config segment are an internal wire contract.
@@ -46,7 +46,7 @@ Two things are different from the shirobai-performance shell:
 ```ruby
 # Gemfile
 gem "rubocop", "= 1.93.0"
-gem "rubocop-rspec", "= 3.10.2"
+gem "rubocop-rspec", "= 3.11.0"
 gem "shirobai"
 gem "shirobai-rspec"
 ```

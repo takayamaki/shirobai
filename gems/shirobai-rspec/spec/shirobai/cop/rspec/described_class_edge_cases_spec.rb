@@ -4,7 +4,7 @@ require "spec_helper"
 
 # Edge-case regression guard for `RSpec/DescribedClass`.
 #
-# Probed against stock rubocop-rspec 3.10.2.
+# Probed against stock rubocop-rspec 3.11.0.
 RSpec.describe Shirobai::Cop::RSpec::DescribedClass do
   include EdgeCaseParity
 
@@ -176,6 +176,42 @@ RSpec.describe Shirobai::Cop::RSpec::DescribedClass do
       RUBY
       corrected = expect_ac_parity(source, config: config)
       expect(corrected).to include("MyClass.do_something")
+    end
+
+    it "uses the innermost describe for nested example groups" do
+      config = config_with("EnforcedStyle" => "explicit")
+      source = <<~RUBY
+        describe Outer do
+          subject { described_class.a }
+
+          describe Inner do
+            subject { described_class.b }
+
+            context "deeper" do
+              before { described_class.c }
+            end
+          end
+
+          it { described_class.d }
+        end
+      RUBY
+      corrected = expect_ac_parity(source, config: config)
+      expect(corrected).to include("Inner.b", "Inner.c", "Outer.a", "Outer.d")
+    end
+  end
+
+  describe "nested example groups, described_class style" do
+    it "compares each const with the innermost describe" do
+      expect_ac_parity(<<~RUBY)
+        describe Outer do
+          subject { Outer.a }
+
+          describe Inner do
+            subject { Inner.b }
+            before { Outer.c }
+          end
+        end
+      RUBY
     end
   end
 

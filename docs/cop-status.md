@@ -370,7 +370,7 @@ stock parses `it` as a plain method call and DOES flag it.
 
 ## Plugin cops: shirobai-rspec (R1 cluster)
 
-`gems/shirobai-rspec` replaces rubocop-rspec (pinned `= 3.10.2`) cops.
+`gems/shirobai-rspec` replaces rubocop-rspec (pinned `= 3.11.0`) cops.
 Unlike the performance batch this IS a speed play: measured on Mastodon
 spec/, stock RSpec cops re-answer the `RSpec/Language` role question
 about 87 times per send node and re-walk ancestors/subtrees per cop for
