@@ -238,7 +238,7 @@ disable コメント、`--only` / `--except`、`--auto-correct`、ResultCache �
 | `gems/shirobai-rspec/` | プラグイン gem（rubocop-rspec cop） |
 | `gems/shirobai-rails/` | プラグイン gem（rubocop-rails cop） |
 | `vendor/rubocop-performance/` | git submodule、1.27.0 を pin（プラグイン vendor spec 用） |
-| `vendor/rubocop-rspec/` | git submodule、3.10.2 を pin（プラグイン vendor spec 用） |
+| `vendor/rubocop-rspec/` | git submodule、3.11.0 を pin（プラグイン vendor spec 用） |
 | `vendor/rubocop-rails/` | git submodule、2.38.0 を pin（プラグイン vendor spec 用） |
 
 ## ビルドとテスト

@@ -4,4 +4,4 @@
 source "https://rubygems.org"
 
 gem "rubocop", "= 1.93.0"
-gem "rubocop-rspec", "= 3.10.2"
+gem "rubocop-rspec", "= 3.11.0"
