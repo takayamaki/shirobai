@@ -34,6 +34,13 @@ When in doubt, compatibility wins over speed.
 "Almost matches", "doesn't show up in the corpus",
 and "only happens in test code" are not reasons to ship.
 
+**Never merge or release while you know of a difference from stock.**
+On the 6 corpora, shirobai must always behave exactly like stock.
+This holds whether your change caused the difference or main already had it.
+If you find one while working on a branch, fix it on that branch.
+"Out of scope for this PR" is not a reason to leave it.
+If you cannot fix it, keep the PR in draft and report why.
+
 ## Commit message rules
 
 - **Line 1 (summary):** What changed and how, in one short line.
@@ -79,7 +86,29 @@ The branch must have one commit where all of these pass:
 2. `cargo test` — all pass (run at workspace root)
 3. `cargo clippy --all-targets` — **zero new warnings**
 4. **`benches/parity_diff.sh` with zero diff on all 6 corpora**
-   (Mastodon / Discourse / Redmine / RuboCop itself / fluentd / Ruby stdlib)
+   (Mastodon / Discourse / Redmine / RuboCop itself / fluentd / Ruby stdlib),
+   run twice: once as is, and once with `RUBOCOP_TARGET_RUBY_VERSION=3.4`.
+   The plain run uses the gemspec's target (3.1),
+   so it never takes the paths stock only takes on newer targets
+   (`itblock` for `it` blocks, rubocop-ast's native prism engine).
+   Mastodon and Discourse themselves target newer Ruby.
+
+## Following an upstream version bump
+
+The release comes right after a version bump PR is merged,
+so the PR must leave no known difference from stock.
+
+1. Bump every pin in one commit: the gemspec, `Gemfile.stock*`,
+   `Gemfile.with_shirobai*`, `benches/Gemfile.*`, the `vendor/` submodule,
+   and the versions written in the READMEs and in this file.
+2. Pass the four merge gates, plus:
+   - `PARSER_ENGINE=prism bundle exec rspec` (stock on rubocop-ast's prism engine)
+   - `benches/autocorrect_audit.sh` on all 6 corpora (`-a` output byte parity)
+3. Fix every difference these find in the same PR,
+   including differences that main already had.
+   Do not move them to a follow-up task.
+4. Bump only one upstream gem per PR.
+   This limits what changes at once; it never limits which compatibility fixes go in.
 
 ## Speed criteria for merging
 

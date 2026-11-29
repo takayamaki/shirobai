@@ -40,6 +40,13 @@ RSpec.configure do |config|
   config.shared_context_metadata_behavior = :apply_to_host_groups
   config.filter_run_when_matching :focus
   config.order = :defined
+
+  # Upstream's exclusions, so `PARSER_ENGINE=prism bundle exec rspec` runs the
+  # vendor specs the same way upstream's `rake prism_spec` does.
+  # One filter per key, because RSpec keeps only the first one registered.
+  broken_environments = [CopHelper.prism_engine? ? :prism : :parser]
+  config.filter_run_excluding broken_on: ->(environment) { broken_environments.include?(environment) }
+  config.filter_run_excluding unsupported_on: :prism if CopHelper.prism_engine?
 end
 
 module VendorSpecHelper
