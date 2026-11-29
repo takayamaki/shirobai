@@ -199,8 +199,9 @@ pub fn check_multiline_bundle(
 /// | 132 | ascii_identifiers (`Naming/AsciiIdentifiers`): 0 = disabled, 1 = enabled with `AsciiConstants` off, 2 = enabled with `AsciiConstants` on — toucher-batch-3's core index |
 /// | 133 | rescue_ensure_alignment (`Layout/RescueEnsureAlignment`): 0 = disabled, 1 = enabled (gates the modifier-`rescue` keyword collection) — toucher-batch-4's core index |
 /// | 134 | if_unless_modifier_space_inside_parens (`StatementModifier#space_inside_parens?`: `Layout/SpaceInsideParens` enabled with `EnforcedStyle` `space` or `compact`) |
-/// | 135 | enabled_slots low 64 bits: the per-slot enable mask over core slots 0..63 ([`core_slot`]). Bit `n` set means slot `n` is computed; a clear bit leaves that slot at its `Default` value. Carried as `i64` (bit 63 makes it negative) and read back with `as u64` |
-/// | 136 | enabled_slots high 64 bits: the same mask for core slots 64..127 (only 64..105 exist) |
+/// | 135 | complexity_it_is_send (`Metrics/CyclomaticComplexity` + `PerceivedComplexity`): 1 when the target Ruby version is below 3.4, where the parser gem has no `itblock` and `it` is a bare send |
+/// | 136 | enabled_slots low 64 bits: the per-slot enable mask over core slots 0..63 ([`core_slot`]). Bit `n` set means slot `n` is computed; a clear bit leaves that slot at its `Default` value. Carried as `i64` (bit 63 makes it negative) and read back with `as u64` |
+/// | 137 | enabled_slots high 64 bits: the same mask for core slots 64..127 (only 64..105 exist) |
 ///
 /// Core segment `lists[0]` (`Vec<String>`):
 ///
@@ -320,6 +321,7 @@ pub struct BundleConfig {
     pub block_nesting_count_modifier_forms: bool,
     pub max_cyclomatic: usize,
     pub max_perceived: usize,
+    pub complexity_it_is_send: bool,
     pub variable_number_style: u8,
     pub variable_number_flags: u8,
     pub variable_number_allowed_identifiers: Vec<String>,
@@ -422,7 +424,7 @@ pub struct BundleConfig {
     /// `Layout/RescueEnsureAlignment` enabled gate: `false` skips collecting
     /// modifier-`rescue` keyword positions on the shared walk.
     pub rescue_ensure_alignment_enabled: bool,
-    /// The per-slot enable mask over the core slots (nums 135 / 136): bit
+    /// The per-slot enable mask over the core slots (nums 136 / 137): bit
     /// `n` is [`core_slot`] slot `n`. A clear bit skips that slot's rule (and
     /// any walk-outer scan behind it) and leaves the slot at its `Default`
     /// value. The Ruby side sets the bits of the cops the config enables, plus
@@ -673,7 +675,7 @@ pub mod core_slot {
     pub const ALL_ON: u128 = (1u128 << COUNT) - 1;
 }
 
-const CORE_NUMS_LEN: usize = 137;
+const CORE_NUMS_LEN: usize = 138;
 const CORE_LISTS_LEN: usize = 30;
 const PERF_NUMS_LEN: usize = 3;
 const PERF_LISTS_LEN: usize = 1;
@@ -748,6 +750,7 @@ impl BundleConfig {
             block_nesting_count_modifier_forms: nums[5] != 0,
             max_cyclomatic: nums[6] as usize,
             max_perceived: nums[7] as usize,
+            complexity_it_is_send: nums[135] != 0,
             variable_number_style: nums[8] as u8,
             variable_number_flags: nums[9] as u8,
             variable_number_allowed_identifiers: next_list(),
@@ -923,7 +926,7 @@ impl BundleConfig {
             ascii_identifiers_enabled: nums[132] != 0,
             ascii_identifiers_constants: nums[132] == 2,
             rescue_ensure_alignment_enabled: nums[133] != 0,
-            enabled_slots: (nums[135] as u64 as u128) | ((nums[136] as u64 as u128) << 64),
+            enabled_slots: (nums[136] as u64 as u128) | ((nums[137] as u64 as u128) << 64),
             ambiguous_block_association: ambiguous_block_association::Config {
                 allowed_methods: next_list(),
             },
@@ -1488,7 +1491,7 @@ pub fn check_all_bundle(source: &[u8], cfg: &BundleConfig) -> BundleResult {
             &cfg.block_length_allowed_methods,
             cfg.block_length_filtered,
         ));
-    let mut cx_rule = cfg.slot_on(S::COMPLEXITY).then(|| complexity::build_rule(source, cfg.max_cyclomatic, cfg.max_perceived));
+    let mut cx_rule = cfg.slot_on(S::COMPLEXITY).then(|| complexity::build_rule(source, cfg.max_cyclomatic, cfg.max_perceived, cfg.complexity_it_is_send));
     let mut bn_rule = cfg.slot_on(S::BLOCK_NESTING).then(|| block_nesting::build_rule(
             source,
             cfg.block_nesting_max,
@@ -2276,8 +2279,9 @@ pub mod test_support {
             2, // ascii_identifiers: enabled + AsciiConstants on (default) — index 132
             1, // rescue_ensure_alignment: enabled (default) — index 133
             0, // if_unless_modifier: space_inside_parens (SpaceInsideParens default no_space) — index 134
-            core_slot::ALL_ON as u64 as i64, // enabled_slots low 64 bits (all on) — index 135
-            (core_slot::ALL_ON >> 64) as u64 as i64, // enabled_slots high bits (all on) — index 136
+            0, // complexity_it_is_send (target 3.4+) — index 135
+            core_slot::ALL_ON as u64 as i64, // enabled_slots low 64 bits (all on) — index 136
+            (core_slot::ALL_ON >> 64) as u64 as i64, // enabled_slots high bits (all on) — index 137
         ];
         let lists = vec![
             vec!["binding.pry".to_string(), "debugger".to_string()],
@@ -3215,6 +3219,7 @@ mod tests {
             src.as_bytes(),
             cfg.max_cyclomatic,
             cfg.max_perceived,
+            cfg.complexity_it_is_send,
         );
         // Both `branchy` and the `define_method` block must exceed max 1.
         assert!(cx_alone.len() >= 2);

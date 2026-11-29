@@ -20,10 +20,19 @@ module Shirobai
         PERCEIVED_BADGE = RuboCop::Cop::Badge.parse("Metrics/PerceivedComplexity")
 
         class << self
-          # Packed args for the bundled run: `[max_cyclomatic, max_perceived]`,
-          # the prefilter thresholds the Rust complexity rule receives.
+          # Packed args for the bundled run:
+          # `[max_cyclomatic, max_perceived, it_is_send]`. The two maxes are the
+          # prefilter thresholds the Rust complexity rule receives. `it_is_send`
+          # is 1 when the target Ruby version is below 3.4: the parser gem then
+          # has no `itblock`, so an `it` block is a plain (counted) `block` and
+          # `it` is a bare send (no repeated `&.` discount). From 3.4 on it is an
+          # `itblock`, which stock's `COUNTED_NODES` does not list.
           def bundle_args(config)
-            [prefilter_max(config, CYCLOMATIC_BADGE), prefilter_max(config, PERCEIVED_BADGE)]
+            [
+              prefilter_max(config, CYCLOMATIC_BADGE),
+              prefilter_max(config, PERCEIVED_BADGE),
+              config.target_ruby_version < 3.4 ? 1 : 0
+            ]
           end
 
           private

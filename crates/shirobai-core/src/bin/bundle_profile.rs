@@ -153,6 +153,7 @@ fn run_perrule(sources: &[Vec<u8>], cfg: &BundleConfig, iterations: usize) {
                 s,
                 cfg.max_cyclomatic,
                 cfg.max_perceived,
+                cfg.complexity_it_is_send,
             ));
         }),
         e!("variable_number", |s: &[u8]| {
