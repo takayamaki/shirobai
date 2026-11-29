@@ -28,4 +28,13 @@ RSpec.describe Shirobai::Cop::Layout::EmptyLinesAroundMethodBody do
     expect_correction_edits_parity(*klasses, source, config)
     expect_autocorrect_parity(*klasses, source, config)
   end
+
+  # 1.93 (rubocop#16436, shared mixin): a body that ends on the (adjusted)
+  # first line skips the beginning check, so only the end blank is flagged.
+  it "flags only the end blank when the body is on the def line" do
+    source = "def m; a\n\nend\ndef n(a,\n      b) a\n\nend\ndef o; \"ほげ\"\r\n\r\nend\r\n"
+    expect_lint_parity(*klasses, source, config)
+    expect_correction_edits_parity(*klasses, source, config)
+    expect_autocorrect_parity(*klasses, source, config)
+  end
 end

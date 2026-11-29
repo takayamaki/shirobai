@@ -115,6 +115,10 @@ pub struct DupMethodEvent {
     pub scoped: bool,
     /// `node.each_ancestor(:any_def).any?` — gates the cross-file check.
     pub inside_def: bool,
+    /// A `removed_instance_method` event (1.93 `undef` / `undef_method` /
+    /// `remove_method`): the wrapper deletes `key` (plus any scope id
+    /// suffix) from its definitions and skips the rest of the bookkeeping.
+    pub removal: bool,
 }
 
 const RESTRICT_ON_SEND: &[&[u8]] = &[
@@ -130,6 +134,8 @@ const RESTRICT_ON_SEND: &[&[u8]] = &[
     b"def_instance_delegator",
     b"def_delegators",
     b"def_instance_delegators",
+    b"remove_method",
+    b"undef_method",
 ];
 
 /// How a frame participates in `parent_module_name`.
@@ -254,6 +260,9 @@ pub struct DuplicateMethodsRule<'s> {
     if_depth: usize,
     sclass_any: usize,
     sclass_nonself: usize,
+    /// The send being handled carries its own plain literal block (see
+    /// `handle_send`).
+    own_plain_block: bool,
     pub events: Vec<DupMethodEvent>,
 }
 
@@ -267,6 +276,7 @@ pub fn build_rule<'s>(source: &'s [u8], cfg: &Config) -> DuplicateMethodsRule<'s
         if_depth: 0,
         sclass_any: 0,
         sclass_nonself: 0,
+        own_plain_block: false,
         events: Vec::new(),
     }
 }
@@ -740,6 +750,7 @@ impl<'s> DuplicateMethodsRule<'s> {
             intentional_redefinition: false,
             scoped,
             inside_def,
+            removal: false,
         });
     }
 
@@ -768,6 +779,7 @@ impl<'s> DuplicateMethodsRule<'s> {
             intentional_redefinition: true,
             scoped: false,
             inside_def: false,
+            removal: false,
         });
     }
 
@@ -778,9 +790,38 @@ impl<'s> DuplicateMethodsRule<'s> {
 
     /// `found_instance_method(node, name)`.
     fn found_instance_method(&mut self, name: &str, off: (usize, usize), node_start: usize) {
+        if let Some((full, scope_id)) = self.instance_method_name(name) {
+            self.push_event(full.clone(), full, scope_id, None, off, node_start);
+        }
+    }
+
+    /// `removed_instance_method(node, name)` (1.93): stock deletes
+    /// `definition_key(node, method_name, scope_id)` from `@definitions`.
+    /// The registry lives in the wrapper (it is cross-file), so the
+    /// deletion is an event too. Not gated on `inside_condition?`: a
+    /// conditional `remove_method` still removes.
+    fn removed_instance_method(&mut self, name: &str, node_start: usize) {
+        if let Some((full, scope_id)) = self.instance_method_name(name) {
+            self.push_event(full.clone(), full, scope_id, None, (0, 0), node_start);
+            if let Some(e) = self.events.last_mut() {
+                e.removal = true;
+            }
+        }
+    }
+
+    /// `instance_method_name(node, name)` (1.93): the humanized method name
+    /// and scope id shared by definitions and removals.
+    fn instance_method_name(&self, name: &str) -> Option<(String, ScopeId)> {
+        if self.own_plain_block {
+            // parser hangs `(block (send ...) ...)` ABOVE the send, so the
+            // send's own plain block is its first ancestor. For the
+            // receiverless names handled here (never `class_eval` / `new`)
+            // that block aborts `parent_module_name` and is never a
+            // `Class.new` block; only the `class << foo` fallback is left.
+            return self.sclass_method_name(name).map(|n| (n, ScopeId::None));
+        }
         if let Some(scope) = self.pmn(self.frames.len()) {
-            let full = format!("{}{}", humanize_scope(&scope), name);
-            self.found_plain(full, off, node_start);
+            Some((format!("{}{}", humanize_scope(&scope), name), ScopeId::None))
         } else if let Some(anon) = self.anonymous_class_block() {
             let base = self.anon_base(anon);
             let scope = if self.sclass_any > 0 {
@@ -789,10 +830,9 @@ impl<'s> DuplicateMethodsRule<'s> {
                 base
             };
             let full = format!("{}{}", humanize_scope(&scope), name);
-            let scope_id = self.anon_scope_id(anon);
-            self.push_event(full.clone(), full, scope_id, None, off, node_start);
+            Some((full, self.anon_scope_id(anon)))
         } else {
-            self.found_sclass_method(name, off, node_start);
+            self.sclass_method_name(name).map(|n| (n, ScopeId::None))
         }
     }
 
@@ -820,16 +860,27 @@ impl<'s> DuplicateMethodsRule<'s> {
         qualified_name(self.pmn(call_idx).as_deref(), None, "Object")
     }
 
-    /// `found_sclass_method`.
-    fn found_sclass_method(&mut self, name: &str, off: (usize, usize), node_start: usize) {
+    /// `sclass_method_name`.
+    fn sclass_method_name(&self, name: &str) -> Option<String> {
         let subject = self.frames.iter().rev().find_map(|f| match &f.kind {
             Kind::Sclass { subject_send_name } => Some(subject_send_name.clone()),
             _ => None,
         });
         let Some(Some(send_name)) = subject else {
-            return;
+            return None;
         };
-        self.found_plain(format!("{send_name}.{name}"), off, node_start);
+        Some(format!("{send_name}.{name}"))
+    }
+
+    /// Stock `on_undef` (1.93): every plain `(sym $name)` child removes the
+    /// method; `dsym` children are skipped.
+    fn handle_undef(&mut self, undef: &ruby_prism::UndefNode<'_>) {
+        let node_start = undef.location().start_offset();
+        for n in undef.names().iter() {
+            if let Some(name) = sym_value(&n) {
+                self.removed_instance_method(&name, node_start);
+            }
+        }
     }
 
     fn handle_def(&mut self, def: &ruby_prism::DefNode<'_>) {
@@ -1017,6 +1068,20 @@ impl<'s> DuplicateMethodsRule<'s> {
         }
         let off = (call.location().start_offset(), send_end(call, &args, has_literal_block));
         let node_start = call.location().start_offset();
+        // Numbered / `it` blocks are invisible to both `parent_module_name`
+        // and `each_ancestor(:block)`, so only a plain block matters.
+        self.own_plain_block = block_kind(call) == BlockKind::Plain;
+        self.dispatch_send(name, args, off, node_start);
+        self.own_plain_block = false;
+    }
+
+    fn dispatch_send(
+        &mut self,
+        name: &[u8],
+        mut args: Vec<Node<'_>>,
+        off: (usize, usize),
+        node_start: usize,
+    ) {
 
         match name {
             b"alias_method" => {
@@ -1103,6 +1168,22 @@ impl<'s> DuplicateMethodsRule<'s> {
                     return;
                 };
                 self.track_intentional_redefinition(&marked);
+            }
+            // `removed_method_names` (1.93): `(send nil? {:remove_method
+            // :undef_method} ({sym str} $_)+)`. Every argument must be a
+            // plain sym/str; a block pass counts as an argument.
+            b"remove_method" | b"undef_method" => {
+                if args.is_empty() {
+                    return;
+                }
+                let values: Vec<Option<String>> =
+                    args.iter().map(sym_or_str_value).collect();
+                if values.iter().any(|v| v.is_none()) {
+                    return;
+                }
+                for v in &values {
+                    self.removed_instance_method(v.as_deref().unwrap(), node_start);
+                }
             }
             b"def_delegators" | b"def_instance_delegators" => {
                 if args.len() < 2 {
@@ -1424,6 +1505,10 @@ impl<'s> Rule for DuplicateMethodsRule<'s> {
             Node::AliasMethodNode { .. } => {
                 let a = node.as_alias_method_node().unwrap();
                 self.handle_alias(&a);
+            }
+            Node::UndefNode { .. } => {
+                let u = node.as_undef_node().unwrap();
+                self.handle_undef(&u);
             }
             Node::CallNode { .. } => {
                 let c = node.as_call_node().unwrap();
@@ -1931,5 +2016,46 @@ mod tests {
         // The second block's parent is the def body's `begin`: no scope id,
         // as before.
         assert_eq!(evts[2].2, -1);
+    }
+
+    fn removals(src: &str) -> Vec<(String, bool)> {
+        all_events(src)
+            .into_iter()
+            .filter(|e| !e.intentional_redefinition)
+            .map(|e| (e.key, e.removal))
+            .collect()
+    }
+
+    // 1.93: `undef` removes each plain name, in callback order.
+    #[test]
+    fn undef_emits_removals() {
+        assert_eq!(
+            removals("class A\n  def a; end\n  undef a, b\n  def a; end\nend\n"),
+            vec![
+                ("A#a".to_string(), false),
+                ("A#a".to_string(), true),
+                ("A#b".to_string(), true),
+                ("A#a".to_string(), false),
+            ]
+        );
+    }
+
+    // `remove_method` needs every argument to be a plain sym/str.
+    #[test]
+    fn remove_method_argument_shapes() {
+        assert_eq!(
+            removals("class A\n  remove_method :a, 'b'\n  remove_method :c, *d\nend\n"),
+            vec![("A#a".to_string(), true), ("A#b".to_string(), true)]
+        );
+    }
+
+    // A call with its own plain block resolves its scope inside that block.
+    #[test]
+    fn own_plain_block_aborts_scope() {
+        assert!(removals("class A\n  remove_method(:a) { }\n  attr_reader(:b) { }\nend\n").is_empty());
+        assert_eq!(
+            removals("class << foo\n  remove_method(:a) { }\nend\n"),
+            vec![("foo.a".to_string(), true)]
+        );
     }
 }

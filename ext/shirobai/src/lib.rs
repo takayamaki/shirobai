@@ -1203,11 +1203,12 @@ fn map_assignment_indentation(
 /// `Style/RedundantSelfAssignment`: `[[op_start, op_end, method_name,
 /// kind, range_start, range_end, rhs_start, rhs_end], ...]`.
 ///
-/// `kind` is `0` for variable-assignment style (the wrapper replaces
-/// `[range_start, range_end)` with `source[rhs_start..rhs_end]`) and `1`
-/// for setter style (the wrapper removes `[range_start, range_end)`; the
-/// `rhs_*` fields are unused / zero). `method_name` is the destructive
-/// method (`concat`, `delete_if`, ...) the offense message reports.
+/// `kind` is `0` for variable-assignment style (the wrapper removes
+/// `[range_start, rhs_start)`) and `1` for setter style (the wrapper removes
+/// `[range_start, range_end)`; `[range_start, rhs_end)` is the setter node,
+/// which the wrapper locates to check the receivers on the parser AST).
+/// `method_name` is the destructive method (`concat`, `delete_if`, ...)
+/// the offense message reports.
 fn map_redundant_self_assignment(
     v: Vec<shirobai_core::rules::redundant_self_assignment::RedundantSelfAssignmentOffense>,
     source: &[u8],
@@ -2560,7 +2561,8 @@ fn check_indentation_width(
 /// cross-file `@definitions` / `@scopes` bookkeeping over this stream.
 /// `flags` bits: 0-1 rescue_scope (0 none / 1 rescue / 2 ensure) / 4
 /// intentional_redefinition (a `track_intentional_redefinition` event: `name` only) / 8 scoped (the key
-/// carries a scope id) / 16 inside_def. `scope_begin >= 0` is the parser
+/// carries a scope id) / 16 inside_def / 32 removal (a 1.93
+/// `removed_instance_method` event: delete the key). `scope_begin >= 0` is the parser
 /// begin offset for the 1.89 `anon_block_identity` suffix.
 type DupMethodTuple = (u8, String, String, i64, i64, i64, i64, usize, usize, usize);
 
@@ -2572,7 +2574,8 @@ fn map_duplicate_methods(
             let flags = e.rescue_scope
                 | (u8::from(e.intentional_redefinition) << 2)
                 | (u8::from(e.scoped) << 3)
-                | (u8::from(e.inside_def) << 4);
+                | (u8::from(e.inside_def) << 4)
+                | (u8::from(e.removal) << 5);
             (
                 flags,
                 e.name,

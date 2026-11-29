@@ -305,12 +305,32 @@ module Shirobai
         def register_endless_method_offense(line, line_index)
           message = format(MSG, length: line_length(line), max: max)
           loc = excess_range(nil, line, line_index)
+          node = endless_methods_by_line[line_index]
 
           add_offense(loc, message: message) do |corrector|
             self.max = line_length(line)
 
-            correct_to_multiline(corrector, endless_methods_by_line[line_index])
+            correct_to_multiline(corrector, node) unless heredoc_body_after_method?(node)
           end
+        end
+
+        # 1.93 (rubocop#16322 / #16505), verbatim from stock: the correction
+        # puts the body and `end` on lines of their own, which separates an
+        # opener before the body, or on the last line, from its heredoc body.
+        def heredoc_body_after_method?(node)
+          body_begin = node.body.source_range.begin_pos
+
+          heredoc_openers.any? do |opener|
+            (opener.line == node.first_line && opener.begin_pos < body_begin) ||
+              (opener.line == node.last_line && opener.begin_pos < node.source_range.end_pos)
+          end
+        end
+
+        def heredoc_openers
+          ast = processed_source.ast
+          return [] if ast.nil?
+
+          @heredoc_openers ||= ast.each_node(:any_str).select(&:heredoc?).map(&:source_range)
         end
 
         def register_required_endless_method_offense(line, line_index)

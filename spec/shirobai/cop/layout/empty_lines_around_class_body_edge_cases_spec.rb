@@ -97,3 +97,102 @@ RSpec.describe Shirobai::Cop::Layout::EmptyLinesAroundClassBody do
     end
   end
 end
+
+# 1.93 (rubocop#16436): a statement on the `class` line. Under
+# `no_empty_lines` (and every style that checks the beginning that way) a
+# body that ends on the first line skips the beginning check. Under
+# `empty_lines_special` the beginning check is also skipped when the blank
+# line there is the one the deferred check asks for before the first
+# method / access modifier (comments in between are skipped).
+RSpec.describe Shirobai::Cop::Layout::EmptyLinesAroundClassBody, "statement on the class line" do
+  include EdgeCaseParity
+
+  klasses = [
+    RuboCop::Cop::Layout::EmptyLinesAroundClassBody,
+    Shirobai::Cop::Layout::EmptyLinesAroundClassBody
+  ]
+
+  def body_config(style)
+    RuboCop::ConfigLoader.merge_with_default(
+      RuboCop::Config.new({ "Layout/EmptyLinesAroundClassBody" => { "EnforcedStyle" => style } }, "(test)"),
+      "(test)"
+    )
+  end
+
+  source = <<~RUBY
+    class A; do_something
+
+      def x; end
+
+    end
+    class B; a
+
+      # c
+      # d
+      def x; end
+    end
+    class C; a
+      # c
+
+      def x; end
+    end
+    class D; a; def y; end
+
+      b
+
+    end
+    class E < Base; a
+
+      private
+      def x; end
+    end
+    class F
+
+      a; def x; end
+    end
+    class G; def x; end
+
+    end
+    class H; a
+      b
+      def x; end
+    end
+    class I; a; b
+
+    end
+    class J; class K; end
+
+    end
+    class L; a
+      # only comment
+
+      protected
+
+    end
+    class << self; a
+
+      def x; end
+
+    end
+  RUBY
+
+  %w[empty_lines_special empty_lines no_empty_lines empty_lines_except_namespace
+     beginning_only ending_only].each do |style|
+    it "matches stock on class-line statements (#{style})" do
+      config = body_config(style)
+      expect_lint_parity(*klasses, source, config)
+      expect_correction_edits_parity(*klasses, source, config)
+      expect_autocorrect_parity(*klasses, source, config)
+    end
+  end
+
+  it "matches stock after a non-ASCII line and with CRLF" do
+    crlf = "class A; \"ほげ\"\r\n\r\n  def x; end\r\n\r\nend\r\nclass B; \"ふが\"\r\n\r\n  b\r\nend\r\n"
+    %w[empty_lines_special no_empty_lines].each do |style|
+      config = body_config(style)
+      expect_lint_parity(*klasses, crlf, config)
+      expect_correction_edits_parity(*klasses, crlf, config)
+      expect_autocorrect_parity(*klasses, crlf, config)
+    end
+  end
+end

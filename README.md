@@ -107,7 +107,7 @@ The image is simple: RuboCop hops on a shiro-bai and gets faster.
 
 | | |
 |---|---|
-| RuboCop | **pinned to `= 1.92.3`** |
+| RuboCop | **pinned to `= 1.93.0`** |
 | Ruby | `>= 3.1` |
 | Rust | `>= 1.88` (stable) — not needed on the prebuilt platforms below |
 | Prebuilt platforms | `x86_64-linux` / `aarch64-linux` (glibc) / `arm64-darwin` (Apple Silicon), Ruby 3.1–4.0 |
@@ -132,7 +132,8 @@ With an older target, these five cops can differ from stock:
   `expr in pat` one-line pattern match.
 - **Lint/DuplicateMagicComment** when a file has an INDENTED `__END__`
   line (parsers before 3.4 stop reading there; prism reads on).
-- **Lint/DuplicateMethods** when a method is defined inside a block
+- **Lint/DuplicateMethods** when a method is defined or removed
+  (`undef` / `undef_method` / `remove_method`) inside a block
   that uses the bare `it` parameter (an `it` block only exists in 3.4+).
 - **Naming/AsciiIdentifiers** for a non-ASCII method NAME ending in `!` or
   `?` in a `def self.foo!` / `undef foo!` / `alias foo!` position (parser-gem
@@ -153,7 +154,7 @@ you can disable shirobai's replacement in your config; the stock cop will run in
 Add to your Gemfile next to `rubocop`:
 
 ```ruby
-gem "rubocop", "= 1.92.3"
+gem "rubocop", "= 1.93.0"
 gem "shirobai"
 ```
 
@@ -255,7 +256,7 @@ Each directory has its own `README.md` with details.
 | `ext/shirobai/` | magnus bridge (cdylib) |
 | `benches/` | Benchmarks and the parity oracles |
 | `spec/` | RSpec, vendor spec inclusion, edge-case parity |
-| `vendor/rubocop/` | Git submodule pinned to 1.92.3 for vendor specs |
+| `vendor/rubocop/` | Git submodule pinned to 1.93.0 for vendor specs |
 | `gems/shirobai-performance/` | Plugin gem (rubocop-performance cops) |
 | `gems/shirobai-rspec/` | Plugin gem (rubocop-rspec cops) |
 | `gems/shirobai-rails/` | Plugin gem (rubocop-rails cops) |

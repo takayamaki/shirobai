@@ -96,7 +96,7 @@ shirobaiは日本語話者なら当然わかるでしょう、白バイです。
 
 | | |
 |---|---|
-| RuboCop | **`= 1.92.3` で hard pin** |
+| RuboCop | **`= 1.93.0` で hard pin** |
 | Ruby | `>= 3.1` |
 | Rust | `>= 1.88`（stable）——下記ビルド済み対象では不要 |
 | ビルド済み提供 | `x86_64-linux` / `aarch64-linux`（glibc）/ `arm64-darwin`（Apple Silicon）、Ruby 3.1〜4.0 |
@@ -117,7 +117,7 @@ target version に合わせてパースできるようになるまでは、古�
 - **Layout/SpaceAroundKeyword** — Ruby 2.7 の `expr in pat`（ワンラインパターンマッチ）を検出するケース
 - **Lint/DuplicateMagicComment** — インデントされた `__END__` 行があるファイル
   （3.4 より前の parser はそこで読むのをやめるが、prism は読み進める）
-- **Lint/DuplicateMethods** — 素の `it` パラメータを使う block の内側でメソッドを定義するケース
+- **Lint/DuplicateMethods** — 素の `it` パラメータを使う block の内側でメソッドを定義・削除（`undef` / `undef_method` / `remove_method`）するケース
   （`it` block は 3.4+ にしか存在しない）
 - **Naming/AsciiIdentifiers** — `def self.foo!` / `undef foo!` / `alias foo!` の位置に
   `!` か `?` で終わる非 ASCII メソッド名があるケース（parser gem は 3.0 より前は
@@ -136,7 +136,7 @@ target version に合わせてパースできるようになるまでは、古�
 Gemfile で `rubocop` の隣に追加する:
 
 ```ruby
-gem "rubocop", "= 1.92.3"
+gem "rubocop", "= 1.93.0"
 gem "shirobai"
 ```
 
@@ -233,7 +233,7 @@ disable コメント、`--only` / `--except`、`--auto-correct`、ResultCache �
 | `ext/shirobai/` | magnus ブリッジ（cdylib） |
 | `benches/` | ベンチマークと parity オラクル |
 | `spec/` | RSpec、vendor spec 取り込み、エッジケース parity |
-| `vendor/rubocop/` | git submodule、1.92.3 を pin（vendor spec 用） |
+| `vendor/rubocop/` | git submodule、1.93.0 を pin（vendor spec 用） |
 | `gems/shirobai-performance/` | プラグイン gem（rubocop-performance cop） |
 | `gems/shirobai-rspec/` | プラグイン gem（rubocop-rspec cop） |
 | `gems/shirobai-rails/` | プラグイン gem（rubocop-rails cop） |

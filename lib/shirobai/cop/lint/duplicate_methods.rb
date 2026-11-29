@@ -74,7 +74,8 @@ module Shirobai
           off = SourceOffsets.for(processed_source.buffer.source)
 
           # `flags` bits: 0-1 rescue/ensure scope / 4 intentional-redefinition
-          # event / 8 the key carries a scope id / 16 inside a def.
+          # event / 8 the key carries a scope id / 16 inside a def / 32
+          # removal event (1.93 `undef` / `undef_method` / `remove_method`).
           events.each do |flags, name, key, sexp_start, _sexp_end, scope_line, scope_begin,
                           off_start, off_end, line|
             if flags.anybits?(4) # track_intentional_redefinition
@@ -92,6 +93,12 @@ module Shirobai
             # 1.89 `anon_block_identity`: begin_pos joins the id so blocks
             # sharing a line stay distinct.
             key = "#{key}@#{path}:#{scope_line}:#{off[scope_begin]}" if scope_line >= 0
+            # Stock 1.93 `removed_instance_method`: drop the earlier
+            # definition (from any file) so a later one is not a duplicate.
+            if flags.anybits?(32)
+              @definitions.delete(key)
+              next
+            end
             current = "#{path}:#{line}"
 
             if @definitions.key?(key)

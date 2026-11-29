@@ -62,23 +62,31 @@ fn hash_receiver(node: &Node<'_>) -> bool {
         return true;
     }
     if let Some(call) = node.as_call_node() {
+        // Every arm needs a `send`: a `&.` call is a parser `csend`.
+        if call.is_safe_navigation() {
+            return false;
+        }
         const PLAIN_SENDS: &[&[u8]] = &[
             b"to_h", b"to_hash", b"merge", b"merge!", b"update", b"invert", b"except", b"tally",
         ];
-        if call.block().is_none() && PLAIN_SENDS.contains(&call.name().as_slice()) {
+        // `(send _ {...} ...)`: any arguments, and a `&blk` block pass is
+        // one more argument in parser (prism keeps it in `block`).
+        let is_block = call.block().is_some_and(|b| b.as_block_node().is_some());
+        if !is_block && PLAIN_SENDS.contains(&call.name().as_slice()) {
             return true;
         }
-        // `(block (send _ {...}) ...)`: in prism the outer CallNode carries
-        // `.block` directly. Stock's pattern uses parser's `block` view which
-        // ALSO matches lambda literals — but lambdas are `LambdaNode` in prism
-        // (a separate AST kind that does not present a CallNode); since this
-        // helper takes a Node and we only check CallNode here, lambdas as
-        // receivers are silently rejected. That matches stock in practice
-        // because no realistic lambda call produces a hash-typed receiver
-        // for `map.to_h`/`each_with_object` here.
-        if let Some(block) = call.block()
-            && block.as_block_node().is_some()
-        {
+        // `(any_block (send _ {...}) ...)` (1.93, rubocop#16448: numbered
+        // and `it` blocks match too): in prism the outer CallNode carries
+        // `.block` directly. Stock's pattern also matches lambda literals in
+        // parser, but a lambda's send is `(lambda)`, never one of these
+        // names. The send takes no arguments here.
+        if is_block {
+            if call.name().as_slice() == b"each_with_object" {
+                return eo_one_empty_hash_arg(&call);
+            }
+            if call.arguments().is_some() {
+                return false;
+            }
             const BLOCK_SENDS: &[&[u8]] = &[
                 b"group_by",
                 b"to_h",
@@ -88,13 +96,7 @@ fn hash_receiver(node: &Node<'_>) -> bool {
                 b"transform_values",
                 b"transform_values!",
             ];
-            let name = call.name().as_slice();
-            if BLOCK_SENDS.contains(&name) {
-                return true;
-            }
-            if name == b"each_with_object" && eo_one_empty_hash_arg(&call) {
-                return true;
-            }
+            return BLOCK_SENDS.contains(&call.name().as_slice());
         }
     }
     false
@@ -726,12 +728,14 @@ struct EligibleCaptures {
     body_end: usize,
 }
 
-/// `(const _ :Hash)`: bare `Hash` or any constant path ending in `Hash`.
+/// `(const {nil? cbase} :Hash)` (1.93, rubocop#16452): bare `Hash` or
+/// `::Hash`, not a namespaced `Foo::Hash`.
 fn is_hash_const(node: &Node<'_>) -> bool {
     if let Some(c) = node.as_constant_read_node() {
         return c.name().as_slice() == b"Hash";
     }
     if let Some(c) = node.as_constant_path_node()
+        && c.parent().is_none()
         && let Some(name) = c.name()
     {
         return name.as_slice() == b"Hash";
@@ -869,6 +873,25 @@ mod tests {
     fn group_by_block_receiver_flags() {
         let src = "x.group_by { |e| e.type }.each_with_object({}) {|(k, v), h| h[foo(k)] = v}";
         assert_eq!(run(src).len(), 1);
+    }
+
+    // 1.93 (rubocop#16448): numbered / `it` blocks are hash receivers too;
+    // a `&.` call or a block send with arguments is not.
+    #[test]
+    fn hash_receiver_block_shapes() {
+        assert_eq!(run("x.group_by { _1.type }.to_h {|k, v| [foo(k), v]}").len(), 1);
+        assert_eq!(run("x.group_by { it.type }.to_h {|k, v| [foo(k), v]}").len(), 1);
+        assert!(run("x&.group_by { |e| e }.to_h {|k, v| [foo(k), v]}").is_empty());
+        assert!(run("x.group_by(1) { |e| e }.to_h {|k, v| [foo(k), v]}").is_empty());
+        assert!(run("x&.to_h.map {|k, v| [foo(k), v]}.to_h").is_empty());
+        assert_eq!(run("x.to_h(&b).map {|k, v| [foo(k), v]}.to_h").len(), 1);
+    }
+
+    // 1.93 (rubocop#16452): `(const {nil? cbase} :Hash)`.
+    #[test]
+    fn hash_brackets_const_shapes() {
+        assert_eq!(run("::Hash[x.to_h.map { |k, v| [foo(k), v] }]").len(), 1);
+        assert!(run("My::Hash[x.to_h.map { |k, v| [foo(k), v] }]").is_empty());
     }
 
     #[test]
