@@ -4,6 +4,6 @@ module Shirobai
   module Performance
     # Locked to the shirobai core gem version (release train: both gems
     # ship together and the gemspec pins `shirobai` to this exact version).
-    VERSION = "2026.1129.1300"
+    VERSION = "2026.1129.1900"
   end
 end
