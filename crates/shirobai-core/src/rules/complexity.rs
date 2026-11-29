@@ -22,19 +22,22 @@ pub struct MethodComplexity {
 }
 
 pub fn check_complexity(source: &[u8]) -> Vec<MethodComplexity> {
-    check_complexity_exceeding(source, 0, 0)
+    check_complexity_exceeding(source, 0, 0, false)
 }
 
 /// Like [`check_complexity`], but only reports methods whose score exceeds a
 /// threshold (`cyclomatic > max_cyclomatic || perceived > max_perceived`), so
 /// the Ruby side never marshals the (vastly more numerous) compliant methods.
 /// Scores start at 1, so a threshold of `0` means "report everything".
+/// `it_is_send` is true when the target Ruby version is below 3.4, where the
+/// parser gem has no `itblock` and `it` is a bare send.
 pub fn check_complexity_exceeding(
     source: &[u8],
     max_cyclomatic: usize,
     max_perceived: usize,
+    it_is_send: bool,
 ) -> Vec<MethodComplexity> {
-    let mut finder = build_rule(source, max_cyclomatic, max_perceived);
+    let mut finder = build_rule(source, max_cyclomatic, max_perceived, it_is_send);
     super::parse_cache::with_parsed(source, |_source, node| finder.visit(node));
     finder.out
 }
@@ -44,11 +47,13 @@ pub(crate) fn build_rule(
     source: &[u8],
     max_cyclomatic: usize,
     max_perceived: usize,
+    it_is_send: bool,
 ) -> MethodFinder<'_> {
     MethodFinder {
         source,
         max_cyclomatic,
         max_perceived,
+        it_is_send,
         out: Vec::new(),
     }
 }
@@ -154,12 +159,13 @@ pub(crate) struct MethodFinder<'a> {
     source: &'a [u8],
     max_cyclomatic: usize,
     max_perceived: usize,
+    it_is_send: bool,
     pub(crate) out: Vec<MethodComplexity>,
 }
 
 impl MethodFinder<'_> {
     fn record(&mut self, start: usize, end: usize, head_end: usize, name: String, body: &Node<'_>) {
-        let (cyclomatic, perceived) = score_body(self.source, body);
+        let (cyclomatic, perceived) = score_body(self.source, body, self.it_is_send);
         if cyclomatic <= self.max_cyclomatic && perceived <= self.max_perceived {
             return;
         }
@@ -258,9 +264,10 @@ impl super::dispatch::Rule for MethodFinder<'_> {
 
 // --- Scoring ----------------------------------------------------------------
 
-fn score_body(source: &[u8], body: &Node<'_>) -> (usize, usize) {
+fn score_body(source: &[u8], body: &Node<'_>, it_is_send: bool) -> (usize, usize) {
     let mut scorer = Scorer {
         source,
+        it_is_send,
         csend_vars: HashSet::new(),
         guard_locs: HashSet::new(),
         in_pattern: false,
@@ -273,6 +280,11 @@ fn score_body(source: &[u8], body: &Node<'_>) -> (usize, usize) {
 
 struct Scorer<'a> {
     source: &'a [u8],
+    /// Target Ruby below 3.4: the parser gem has no `itblock`, so `x.map { it }`
+    /// is a plain (counted) `block` and `it` is a bare send `(send nil :it)`.
+    /// From 3.4 on it is an `itblock` (not in `COUNTED_NODES`) and `it` is a
+    /// local variable, so a repeated `it&.foo` is discounted.
+    it_is_send: bool,
     /// Local variables that already had a counted `&.` since their last
     /// assignment (repeated `&.` on the same variable is discounted).
     csend_vars: HashSet<Vec<u8>>,
@@ -327,10 +339,18 @@ impl Scorer<'_> {
     }
 
     fn csend_contribution(&mut self, call: &ruby_prism::CallNode<'_>) -> usize {
-        if let Some(recv) = call.receiver()
-            && let Some(lvar) = recv.as_local_variable_read_node()
+        let recv = call.receiver();
+        let name = if let Some(lvar) = recv.as_ref().and_then(|r| r.as_local_variable_read_node()) {
+            Some(lvar.name().as_slice().to_vec())
+        } else if !self.it_is_send
+            && recv.as_ref().is_some_and(|r| r.as_it_local_variable_read_node().is_some())
         {
-            let name = lvar.name().as_slice().to_vec();
+            // From a 3.4 target `it` is the local `(lvar :it)`; below it is a send.
+            Some(b"it".to_vec())
+        } else {
+            None
+        };
+        if let Some(name) = name {
             if self.csend_vars.contains(&name) {
                 return 0;
             }
@@ -352,13 +372,18 @@ impl Scorer<'_> {
     }
 
     /// Whether the parser gem gives this block a node type listed in stock's
-    /// `COUNTED_NODES` (`block` and `block_pass`, but not `numblock`).
+    /// `COUNTED_NODES` (`block` and `block_pass`, but neither `numblock` nor
+    /// `itblock`; an `it` block is a plain `block` below a 3.4 target).
     fn block_is_counted(&self, block: &Node<'_>) -> bool {
         let Some(block) = block.as_block_node() else {
             // A block-pass (`&:sym`) is a `block_pass` node, which counts.
             return true;
         };
-        !matches!(block.parameters(), Some(Node::NumberedParametersNode { .. }))
+        match block.parameters() {
+            Some(Node::NumberedParametersNode { .. }) => false,
+            Some(Node::ItParametersNode { .. }) => self.it_is_send,
+            _ => true,
+        }
     }
 
     fn score_node(&mut self, node: &Node<'_>) {
@@ -809,6 +834,24 @@ mod tests {
         assert_eq!(one("def m\n  [].map { _1 }\nend"), (1, 1));
     }
 
+    fn one_at(source: &str, it_is_send: bool) -> (usize, usize) {
+        let s = check_complexity_exceeding(source.as_bytes(), 0, 0, it_is_send);
+        assert_eq!(s.len(), 1, "expected one method in {source:?}");
+        (s[0].cyclomatic, s[0].perceived)
+    }
+
+    // An `it` block is a counted `block` below a 3.4 target and an uncounted
+    // `itblock` from 3.4 on, where `it` is also a local (repeated `&.` on it
+    // is discounted).
+    #[test]
+    fn it_blocks() {
+        assert_eq!(one_at("def m\n  [].map { it }\nend", true), (2, 2));
+        assert_eq!(one_at("def m\n  [].map { it }\nend", false), (1, 1));
+        let csend = "def m\n  [].each { it&.a; it&.b }\nend";
+        assert_eq!(one_at(csend, true), (4, 4));
+        assert_eq!(one_at(csend, false), (2, 2));
+    }
+
     // define_method is treated as a method definition.
     #[test]
     fn define_method() {
@@ -836,7 +879,7 @@ mod tests {
     fn exceeding_filters_on_either_threshold() {
         // cyclomatic 3, perceived 4 (if/elsif/else).
         let src = "def m\n  if a\n    x\n  elsif b\n    y\n  else\n    z\n  end\nend";
-        let kept = |max_c, max_p| check_complexity_exceeding(src.as_bytes(), max_c, max_p).len();
+        let kept = |max_c, max_p| check_complexity_exceeding(src.as_bytes(), max_c, max_p, false).len();
         assert_eq!(kept(2, 3), 1); // both exceed
         assert_eq!(kept(3, 3), 1); // only perceived exceeds
         assert_eq!(kept(2, 4), 1); // only cyclomatic exceeds
@@ -847,7 +890,7 @@ mod tests {
     #[test]
     fn exceeding_zero_thresholds_report_everything() {
         let src = "def a\n  x\nend\ndef b\n  y if c\nend";
-        assert_eq!(check_complexity_exceeding(src.as_bytes(), 0, 0).len(), 2);
+        assert_eq!(check_complexity_exceeding(src.as_bytes(), 0, 0, false).len(), 2);
         assert_eq!(scores(src).len(), 2);
     }
 }

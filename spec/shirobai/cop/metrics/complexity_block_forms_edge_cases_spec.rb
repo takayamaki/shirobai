@@ -70,12 +70,29 @@ RSpec.describe "Metrics complexity block forms" do
           expect_parity(*klasses, "def m(x)\n  x.map { _1 + 1 }\nend\n", config)
         end
 
-        it "counts an iterating `it` block only below 3.4"
-        it "handles nested `it` blocks"
-        it "does not count a non-iterating `it` block"
-        it "discounts a repeated `&.` on `it` only from 3.4 on"
-        it "discounts a repeated `&.` on `_1`"
-        it "scores a `define_method` with an `it` block"
+        it "counts an iterating `it` block only below 3.4" do
+          expect_parity(*klasses, "def m(x)\n  x.map { it + 1 }\nend\n", config)
+        end
+
+        it "handles nested `it` blocks" do
+          expect_parity(*klasses, "def m(x)\n  x.map { it.select { it > 1 } }\nend\n", config)
+        end
+
+        it "does not count a non-iterating `it` block" do
+          expect_parity(*klasses, "def m(x)\n  x.tap { it + 1 }\n  -> { it }\nend\n", config)
+        end
+
+        it "discounts a repeated `&.` on `it` only from 3.4 on" do
+          expect_parity(*klasses, "def m(x)\n  x.each { it&.a; it&.b }\nend\n", config)
+        end
+
+        it "discounts a repeated `&.` on `_1`" do
+          expect_parity(*klasses, "def m(x)\n  x.each { _1&.a; _1&.b }\nend\n", config)
+        end
+
+        it "scores a `define_method` with an `it` block" do
+          expect_parity(*klasses, "define_method(:m) do\n  it&.a\n  it&.b\n  [1].map { it }\nend\n", config)
+        end
       end
     end
   end
