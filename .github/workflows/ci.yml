@@ -201,6 +201,10 @@ jobs:
             repo: ""
             ref: ""
         mode: [stock, shirobai]
+        # "" = the gemspec target (3.1). 3.4 takes the paths stock only takes on
+        # newer targets (itblock for `it` blocks, rubocop-ast's prism engine).
+        # The variable must stay unset for "": RuboCop reads "".to_f as target 0.0.
+        target: ["", "3.4"]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -253,6 +257,7 @@ jobs:
       - name: Run rubocop (stock)
         if: matrix.mode == 'stock'
         run: |
+          ${{ matrix.target && format('export RUBOCOP_TARGET_RUBY_VERSION={0}', matrix.target) || ':' }}
           BUNDLE_GEMFILE=Gemfile.stock bundle exec rubocop \
             --force-default-config --cache false --no-server -f json \
             ".tmp/${{ matrix.corpus.name }}" \
@@ -261,6 +266,7 @@ jobs:
       - name: Run rubocop (shirobai)
         if: matrix.mode == 'shirobai'
         run: |
+          ${{ matrix.target && format('export RUBOCOP_TARGET_RUBY_VERSION={0}', matrix.target) || ':' }}
           BUNDLE_GEMFILE=Gemfile.with_shirobai bundle exec rubocop \
             --require shirobai --force-default-config --cache false --no-server -f json \
             ".tmp/${{ matrix.corpus.name }}" \
@@ -269,7 +275,7 @@ jobs:
       - name: Upload offense JSON
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: parity-${{ matrix.corpus.name }}-${{ matrix.mode }}
+          name: parity-${{ matrix.corpus.name }}-t${{ matrix.target || 'default' }}-${{ matrix.mode }}
           path: offense.json
           retention-days: 1
 
@@ -292,17 +298,21 @@ jobs:
       - name: Compare all corpora
         run: |
           failed=0
-          for corpus in mastodon discourse redmine fluentd fluentd_crlf stdlib rubocop_source; do
-            echo "=== $corpus ==="
-            stock="artifacts/parity-${corpus}-stock/offense.json"
-            shirobai="artifacts/parity-${corpus}-shirobai/offense.json"
-            if [[ ! -f "$stock" || ! -f "$shirobai" ]]; then
-              echo "SKIP: missing artifact for $corpus"
-              continue
-            fi
-            if ! benches/parity_compare.sh "$stock" "$shirobai"; then
-              failed=1
-            fi
-            echo
+          for target in default 3.4; do
+            for corpus in mastodon discourse redmine fluentd fluentd_crlf stdlib rubocop_source; do
+              echo "=== $corpus (target $target) ==="
+              stock="artifacts/parity-${corpus}-t${target}-stock/offense.json"
+              shirobai="artifacts/parity-${corpus}-t${target}-shirobai/offense.json"
+              # A missing artifact means a run did not finish: fail, do not skip.
+              if [[ ! -f "$stock" || ! -f "$shirobai" ]]; then
+                echo "FAIL: missing artifact for $corpus (target $target)"
+                failed=1
+                continue
+              fi
+              if ! benches/parity_compare.sh "$stock" "$shirobai"; then
+                failed=1
+              fi
+              echo
+            done
           done
           exit $failed
