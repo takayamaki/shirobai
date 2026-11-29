@@ -4,6 +4,6 @@ module Shirobai
   module RSpec
     # Locked to the shirobai core gem version (release train: both gems
     # ship together and the gemspec pins `shirobai` to this exact version).
-    VERSION = "2026.1129.1900"
+    VERSION = "2026.1130.0100"
   end
 end
