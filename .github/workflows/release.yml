@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
-      - uses: ruby/setup-ruby@v1.342.0
+      - uses: ruby/setup-ruby@v1.345.0
         with:
           ruby-version: "4.0"
           bundler-cache: true
@@ -44,7 +44,7 @@ jobs:
             git push origin "v$ver"
           fi
 
-      - uses: rubygems/release-gem@v1.4.2
+      - uses: rubygems/release-gem@v1.5.0
 
   # Prebuilt platform gems for the core gem only (the 3 plugin gems are pure
   # Ruby). Runs after `release` so the source gems are already on the index;
@@ -72,7 +72,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
-      - uses: ruby/setup-ruby@v1.342.0
+      - uses: ruby/setup-ruby@v1.345.0
         with:
           ruby-version: "4.0"
           bundler-cache: true
@@ -121,7 +121,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
 
     steps:
-      - uses: ruby/setup-ruby@v1.342.0
+      - uses: ruby/setup-ruby@v1.345.0
         with:
           ruby-version: "4.0"
 
@@ -166,7 +166,7 @@ jobs:
         platform: [arm64-darwin, x86_64-linux, aarch64-linux]
 
     steps:
-      - uses: ruby/setup-ruby@v1.342.0
+      - uses: ruby/setup-ruby@v1.345.0
         with:
           ruby-version: "4.0"
 
@@ -178,7 +178,7 @@ jobs:
       # Trusted publishing for a plain `gem push` (release-gem only runs
       # `rake release`, which builds source gems). This exchanges the GitHub
       # OIDC token for a short-lived RubyGems key; no stored secret.
-      - uses: rubygems/configure-rubygems-credentials@v2.1.0
+      - uses: rubygems/configure-rubygems-credentials@v2.2.0
 
       # Push stays in its own final job so a build or smoke failure never
       # leaves a pushed gem, and "Re-run failed jobs" retries a platform leg
